@@ -81,6 +81,10 @@ async def test_compressed_backup_restores_exact_database_and_cleans_temporary_zi
     async with transport.backup_upload(result.path) as upload:
         assert upload.compressed and upload.path.suffix == '.zip'
         assert upload.size_bytes < result.size_bytes
+        assert upload.checksum == _sha256(upload.path) != result.checksum
+        caption = transport.backup_caption(result, upload)
+        assert f'SHA-256 файла ZIP: {upload.checksum}' in caption
+        assert 'Усиленное сжатие ZIP/LZMA' not in caption
         archive_path = upload.path
         with zipfile.ZipFile(upload.path) as zipped:
             assert zipped.namelist() == [result.path.name]
@@ -377,6 +381,7 @@ async def test_strong_recompression_preserves_database_and_original_zip(tmp_path
     async with transport.backup_upload(source) as upload:
         assert upload.path and upload.path != source and upload.compressed
         assert upload.checksum == _sha256(upload.path)
+        assert upload.strong_compression
         with zipfile.ZipFile(upload.path) as zipped:
             assert zipped.infolist()[0].compress_type == zipfile.ZIP_LZMA
         unpacked = transport.unpack_restore_source(upload.path, tmp_path / 'restore')
@@ -401,3 +406,14 @@ async def test_partial_delivery_network_failure_keeps_original_and_cleans_parts(
             await transport.deliver_backup(bot,101,result,upload)
     assert source.read_bytes() == original
     assert not any(p.exists() for p in parts)
+
+
+@pytest.mark.parametrize('size', [0, 1025])
+def test_restore_rejects_empty_or_oversize_raw_database(tmp_path, monkeypatch, size):
+    source = tmp_path / 'backup.sqlite3'
+    source.write_bytes(b'x' * size)
+    monkeypatch.setattr(transport, 'MAX_RESTORE_DATABASE_SIZE', 1024)
+    with pytest.raises(ValueError, match='200 МиБ'):
+        transport.unpack_restore_source(source, tmp_path / 'unpacked')
+    assert source.stat().st_size == size
+    assert not (tmp_path / 'unpacked').exists()

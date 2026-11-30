@@ -31,6 +31,8 @@ def unpack_backup(source: Path, directory: Path, *, max_size: int | None = None)
     """Stream one member; the Telegram caller supplies its download/restore limit."""
     source = Path(source)
     if source.suffix.lower() != '.zip':
+        if max_size is not None and not 0 < source.stat().st_size <= max_size:
+            raise ValueError('База должна быть непустой и не больше 200 МиБ; большую копию восстановите через сервер.')
         return source
     target = None
     created = False
