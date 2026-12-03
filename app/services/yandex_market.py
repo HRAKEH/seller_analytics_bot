@@ -121,13 +121,13 @@ def normalize_orders(payload, connection_id, day, campaign_id, *, include_create
     return points, observations
 
 
-def normalize_stocks(payload, scheme, names=None):
+def normalize_stocks(payload, scheme, names=None, *, unknown=None):
     if 'campaignSnapshots' in payload:
         # One physical warehouse can serve several models/campaigns. Count it once.
         unique = {}
         for snapshot in rows(payload, 'campaignSnapshots'):
             data = snapshot['data']
-            for obs in normalize_stocks(data, data['scheme'], names):
+            for obs in normalize_stocks(data, data['scheme'], names, unknown=unknown):
                 key = (obs.warehouse_name, obs.marketplace_sku)
                 previous = unique.get(key)
                 if previous and (previous.available_units, previous.reserved_units) != (obs.available_units, obs.reserved_units):
@@ -158,7 +158,11 @@ def normalize_stocks(payload, scheme, names=None):
                 # Explicit zero usable stock proves zero available even without FREEZE.
                 available = 0
             else:
-                raise ValueError(f'Склад {wid}, SKU {sku}: нет AVAILABLE или FIT+FREEZE; типы: {",".join(sorted(counts)) or "нет"}')
+                message=f'Склад {wid}, SKU {sku}: нет AVAILABLE или FIT+FREEZE; типы: {",".join(sorted(counts)) or "нет"}'
+                if unknown is None:
+                    raise ValueError(message)
+                unknown.append(message)
+                continue
             reserve = counts.get('FREEZE', max(0, counts.get('FIT', available)-available))
             out.append(StockObservation(sku, names.get(sku,sku), available, reserve, scheme,
                 str(wid), sku, offer.get('updatedAt')))
@@ -306,7 +310,7 @@ def normalize_inbound(payload):
             planned=quantity(counts.get('planCount'))
             accepted_raw=counts.get('factCount')
             # Before physical receipt, the optional factCount can be absent.
-            if accepted_raw is None and status in {'CREATED','VALIDATED','PUBLISHED','ACCEPTED_BY_WAREHOUSE_SYSTEM','NEED_PREPARATION','REGISTERED_IN_ELECTRONIC_QUEUE','CANCELLED','INVALID'}:
+            if accepted_raw is None and status in {'CREATED','VALIDATED','PUBLISHED','ACCEPTED_BY_WAREHOUSE_SYSTEM','NEED_PREPARATION','REGISTERED_IN_ELECTRONIC_QUEUE','SHIPPED_TO_SERVICE','ARRIVED_TO_XDOC_SERVICE','CANCELLED','INVALID'}:
                 accepted_raw=0
             if accepted_raw is None:
                 raise ValueError(f'Поставка {rid}, SKU {sku}, статус {status}: отсутствует factCount')
