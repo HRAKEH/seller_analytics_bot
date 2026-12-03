@@ -202,7 +202,7 @@ def build_product_report(repo: Repository, shop_id: int, end: date, *, days: int
             run=repo.latest_run(conn.id,endpoint)
             if run and run.status!='success':
                 scheme=('' if conn.marketplace=='yandex_market' else 'FBW' if endpoint.endswith('wb-warehouses') else 'FBO' if endpoint.endswith('/fbo') else 'FBS')
-                warnings.append(f'{market} {scheme}: последний запрос не завершён. Показаны ранее сохранённые данные, если они есть.')
+                warnings.append(f'{market} {scheme}: последний запрос не завершён. Показаны только полученные или ранее сохранённые данные, если они есть; общий остаток не подтверждён.')
     return ProductReport(
         start=start,end=end,days=days,top=top,growth=growth,decline=decline,
         fulfillment_orders=fulfillment_orders,inventory_schemes=inventory_schemes,

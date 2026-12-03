@@ -161,6 +161,10 @@ class MarketplaceClient:
                     if response.status_code == 429:
                         requested=_server_retry_delay(response)
                         retry_wait=requested if requested is not None else min(120.0,2 ** attempt * 2)
+                        # Seller API has stricter method-specific limits. Avoid a
+                        # burst of futile retries when Ozon omits Retry-After.
+                        if self.source == 'ozon' and interval > 0:
+                            retry_wait=max(retry_wait, interval, 60.0 if requested is None else 0.0)
                         # Preserve the server cooldown even when this is the final
                         # attempt or a diagnostic caller asked us not to retry.
                         self._shared_rate_next[state_key]=max(
