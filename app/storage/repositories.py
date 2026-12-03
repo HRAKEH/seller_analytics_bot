@@ -1065,7 +1065,8 @@ class Repository:
                 SELECT sr.*,ROW_NUMBER() OVER(PARTITION BY sr.connection_id,sr.endpoint
                   ORDER BY sr.finished_at DESC,sr.id DESC) source_rank
                 FROM source_runs sr JOIN marketplace_connections mc ON mc.id=sr.connection_id
-                WHERE mc.shop_id=? AND mc.enabled=1 AND sr.status='success'
+                WHERE mc.shop_id=? AND mc.enabled=1
+                  AND (sr.status='success' OR (sr.endpoint='stocks/yandex' AND sr.status='partial'))
                   AND (sr.endpoint IN ('product/info/stocks','analytics/stocks/fbo',
                     'analytics/stocks/wb-warehouses','analytics/stocks/seller-warehouses','stocks/yandex')
                     OR EXISTS(SELECT 1 FROM inventory_snapshots i WHERE i.source_run_id=sr.id))),
