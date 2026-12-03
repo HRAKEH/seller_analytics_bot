@@ -12,7 +12,7 @@ from .base import MarketplaceClient, FetchResult
 class OzonClient(MarketplaceClient):
     def __init__(self, client_id: str, api_key: str, *, timeout: float = 60,
                  min_interval: float = 1.0, max_retries: int = 3, transport=None):
-        fingerprint=f'{client_id}|{api_key}'
+        fingerprint=str(client_id)  # Seller API quotas are scoped to Client-Id, not individual keys
         scope='ozon:'+hashlib.sha256(fingerprint.encode('utf-8')).hexdigest()[:24]
         super().__init__('ozon', 'https://api-seller.ozon.ru', timeout=timeout,
                          min_interval=min_interval, max_retries=max_retries, transport=transport,
@@ -37,7 +37,7 @@ class OzonClient(MarketplaceClient):
             fail_fast_rate_limit=fail_fast_rate_limit)
 
     async def analytics(self, payload: dict) -> FetchResult:
-        return await self.request('POST', '/v1/analytics/data', json=payload, headers=self._headers(), rate_key='analytics')
+        return await self.request('POST', '/v1/analytics/data', json=payload, headers=self._headers(), rate_key='analytics', min_interval=max(61.0,self.min_interval) if self.min_interval > 0 else 0.0)
 
     async def analytics_all(self, payload: dict, *, max_pages: int = 100) -> FetchResult:
         """Fetch all Ozon analytics rows using ``offset`` pagination.
@@ -242,7 +242,7 @@ class OzonClient(MarketplaceClient):
         items=[]; attempts=0
         for offset in range(0,len(unique),100):
             result=await self.request('POST','/v1/analytics/stocks',json={'skus':unique[offset:offset+100]},
-                headers=self._headers(),rate_key='analytics_stocks',min_interval=1.0)
+                headers=self._headers(),rate_key='analytics_stocks',min_interval=max(3.0,self.min_interval) if self.min_interval > 0 else 0.0)
             attempts+=result.attempts
             if not result.ok:
                 return FetchResult.failure(self.source,result.error or 'Ozon FBO stocks error',result.status_code,attempts)
