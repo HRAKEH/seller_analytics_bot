@@ -75,6 +75,7 @@ class BackupUpload:
     parts: tuple[Path, ...] = ()
     instructions: Path | None = None
     checksum: str | None = None
+    strong_compression: bool = False
 
 
 async def run_backup_io(function, *args, **kwargs):
@@ -102,7 +103,7 @@ def _prepare_single(source: Path, directory: Path) -> BackupUpload:
                             original_size, compression_failed=True)
     if archive_size < original_size:
         return BackupUpload(archive if archive_size <= TELEGRAM_UPLOAD_LIMIT else None,
-                            archive_size, compressed=True)
+                            archive_size, compressed=True, checksum=_sha256(archive))
     return BackupUpload(source if original_size <= TELEGRAM_UPLOAD_LIMIT else None,
                         original_size)
 
@@ -176,7 +177,9 @@ def _prepare_upload(source: Path, directory: Path) -> BackupUpload:
         log.exception('Stronger compression failed; original recovery file is preserved')
         strong.unlink(missing_ok=True)
     if candidate.stat().st_size <= TELEGRAM_UPLOAD_LIMIT:
-        return BackupUpload(candidate, candidate.stat().st_size, compressed=True, checksum=_sha256(candidate))
+        return BackupUpload(candidate, candidate.stat().st_size,
+                            compressed=candidate.suffix.lower() == '.zip',
+                            checksum=_sha256(candidate), strong_compression=candidate == strong)
     try:
         return _split_upload(candidate, directory, compressed=candidate.suffix.lower() == '.zip')
     except OSError:
@@ -211,9 +214,9 @@ def backup_caption(result: BackupResult, upload: BackupUpload, *, automatic_day:
     lines = [title, f'Схема v{result.schema_version} · {upload.size_bytes / 1_000_000:.1f} МБ']
     if upload.compressed:
         lines.append(f'ZIP с одним файлом SQLite ({result.original_size_bytes / 1_000_000:.1f} МБ до сжатия).')
-    checksum_kind='ZIP' if result.path.suffix.lower()=='.zip' or upload.checksum and upload.compressed else 'SQLite'
+    checksum_kind='ZIP' if upload.compressed else 'SQLite'
     lines.append(f'SHA-256 файла {checksum_kind}: {upload.checksum or result.checksum}')
-    if upload.checksum and upload.compressed:
+    if upload.strong_compression:
         lines.append('Усиленное сжатие ZIP/LZMA: открыть можно через 7-Zip.')
     if (upload.size_bytes > TELEGRAM_DOWNLOAD_LIMIT
             or result.original_size_bytes > MAX_RESTORE_DATABASE_SIZE):
