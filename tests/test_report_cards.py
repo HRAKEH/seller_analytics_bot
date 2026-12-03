@@ -105,7 +105,8 @@ def test_order_total_uses_buyer_prices_without_predelnaya_or_net_substitution(ui
     text=preview(ui,prices)
     assert 'Всего заказано: <b>159 шт. · 104 166,15 ₽</b>' in text.summary_html
     assert '123 152' not in text.summary_html  # WB + Ozon's maximum API price is a different basis.
-    assert 'Общий итог — сумма показанных цен' in text.details_html
+    assert 'денежные базы отличаются' in text.details_html
+    assert 'не единая метрика спроса' in text.details_html
 
 
 @pytest.mark.parametrize('wb_amount,ozon_amount,total',[(0,0,'0,00'),(.1,'0.2','0,30'),(.005,'0.005','0,02')])
