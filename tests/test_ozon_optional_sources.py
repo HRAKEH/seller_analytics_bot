@@ -149,3 +149,34 @@ def test_known_entitlement_denial_does_not_claim_saved_buyout_values(tmp_path):
     assert '❌ Отменено: ⏳ дата отмены не получена' in card.summary_html
     assert 'Есть сбой загрузки' not in card.summary_html
     assert 'показаны сохранённые данные' not in card.details_html.lower()
+
+
+@pytest.mark.asyncio
+async def test_ozon_rate_scope_is_shared_across_keys_for_same_client():
+    import httpx
+    from app.integrations import OzonClient
+    calls=[]
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(429,json={'message':'rate limited'})
+    async with OzonClient('rate-scope-regression','key-1',max_retries=0,
+                          transport=httpx.MockTransport(handler)) as first:
+        async with OzonClient('rate-scope-regression','key-2',max_retries=0,
+                              transport=httpx.MockTransport(handler)) as second:
+            result=await first.analytics({})
+            assert result.status_code==429
+            assert second.cooldown_remaining('analytics')>55
+            result=await second.request('POST','/v1/analytics/data',json={},
+                rate_key='analytics',fail_fast_rate_limit=True)
+            assert result.status_code==429 and result.attempts==0
+            assert len(calls)==1
+
+
+@pytest.mark.asyncio
+async def test_ozon_analytics_uses_documented_minimum_interval():
+    from unittest.mock import AsyncMock
+    from app.integrations import OzonClient
+    async with OzonClient('rate-interval-regression','key') as client:
+        client.request=AsyncMock()
+        await client.analytics({})
+        assert client.request.await_args.kwargs['min_interval']>=60
