@@ -146,14 +146,22 @@ class CollectionService:
         if not result.ok:
             return self._failure(connection_id,endpoint,ds,market,result)
         try:
-            observations=normalize_stocks(result.data,result.data['scheme'])
-            rid=self.repo.record_success(connection_id,endpoint,ds,result.data,[],attempts=result.attempts)
+            unknown=[]
+            observations=normalize_stocks(result.data,result.data['scheme'],unknown=unknown)
+            if unknown and not observations:
+                message='Нет подтверждённых остатков: '+ '; '.join(unknown)[:500]
+                rid=self.repo.record_failure(connection_id,endpoint,ds,message,http_status=result.status_code,
+                    attempts=result.attempts,raw_payload=result.data)
+                return CollectionOutcome(market,ds,False,rid,message)
+            message=('Неполные остатки: '+ '; '.join(unknown)[:500]) if unknown else None
+            rid=self.repo.record_success(connection_id,endpoint,ds,result.data,[],attempts=result.attempts,
+                status='partial' if unknown else 'success',error=message)
             self._save_inventory_observations(shop_id=shop_id,connection_id=connection_id,
                 marketplace=market,source_run_id=rid,observations=observations)
         except ValueError as exc:
             return self._failure(connection_id,endpoint,ds,market,
                 FetchResult.failure(market,str(exc),result.status_code,result.attempts))
-        return CollectionOutcome(market,ds,True,rid,'stocks loaded')
+        return CollectionOutcome(market,ds,not unknown,rid,message or 'stocks loaded')
 
     async def _ozon_analytics_all(self, payload: dict) -> FetchResult:
         if self.ozon is None:
