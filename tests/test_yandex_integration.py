@@ -308,3 +308,21 @@ def test_dashboard_card_uses_noncancelled_yandex_subtotal_and_keeps_demand(tmp_p
     repo.record_success(conn.id,'statistics/orders',ds,{'case':'newer'},[p for p in points if not p.metric_key.startswith('ym_noncancelled')],store_raw=False)
     card=format_daily_card(repo,shop.id,build_daily_report(repo,shop.id,DAY))
     assert 'Всего заказано: ⏳ неполные данные.' in card.summary_html
+
+
+def test_partial_stock_unknown_is_not_zero():
+    payload={'warehouses':[{'warehouseId':50,'offers':[
+        {'offerId':'unknown','stocks':[]},
+        {'offerId':'known','stocks':[{'type':'AVAILABLE','count':7}]}]}]}
+    unknown=[]
+    observed=normalize_stocks(payload,'FBS',unknown=unknown)
+    assert len(unknown)==1 and len(observed)==1
+    assert observed[0].marketplace_sku=='known' and observed[0].available_units==7
+
+
+def test_supply_in_transit_without_fact_count():
+    from app.services.yandex_market import normalize_inbound
+    for status in ('SHIPPED_TO_SERVICE','ARRIVED_TO_XDOC_SERVICE'):
+        payload={'requests':[{'id':{'id':1},'type':'SUPPLY','status':status}],
+                 'items':{'1':[{'offerId':'SKU','counters':{'planCount':10}}]}}
+        assert normalize_inbound(payload)[0]['items'][0]['remaining_units']==10
