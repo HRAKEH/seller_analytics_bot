@@ -15,6 +15,13 @@ from .dates import display_time
 from app.services.daily_events import DayEvent, build_daily_events
 
 
+WB_PAYABLE_LINE = '💰 После комиссии WB:'
+
+
+def without_daily_card_finance(summary_html: str) -> str:
+    return '\n'.join(line for line in summary_html.split('\n') if not line.startswith(WB_PAYABLE_LINE))
+
+
 @dataclass(frozen=True)
 class DailyCardText:
     summary_html: str
@@ -131,6 +138,25 @@ def _wb_period(repo, metric) -> str:
     return 'Период фин. отчёта не указан в сохранённых данных; дата записи: '+_day(metric['data_date'])+'.'
 
 
+def _wb_daily_payable(repo, metric, day: str) -> str:
+    pending = WB_PAYABLE_LINE + ' ⏳ нет полной суммы из фин. отчёта за день'
+    if metric is None or metric['status'] != 'success':
+        return pending
+    raw = repo.raw_payload_for_run(metric['source_run_id'])
+    try:
+        payload = json.loads(raw) if raw else {}
+    except (ValueError, TypeError):
+        return pending
+    rows = payload.get('reports') if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or not rows or any(
+            not isinstance(row, dict)
+            or str(row.get('dateFrom', ''))[:10] != day
+            or str(row.get('dateTo', ''))[:10] != day
+            or row.get('forPaySum') is None for row in rows):
+        return pending
+    return WB_PAYABLE_LINE + ' <b>' + rubles(metric['value']) + '</b> · по фин. отчёту'
+
+
 def format_daily_card(repo, shop_id: int, report: DailyReport) -> DailyCardText:
     gross_by_id={source.connection_id:source for source in report.sources}
     report=_dashboard_report(repo,report)
@@ -236,6 +262,7 @@ def format_daily_card(repo, shop_id: int, report: DailyReport) -> DailyCardText:
                 accruals.append('Это не сумма всех заказов, оформленных в этот день, и не подтверждение банковского перевода.')
             else:accruals.append('Итог к оплате по фин. отчёту WB: ⏳ ещё не загружен.')
             goods=repo.latest_metric(s.connection_id,report.day,'goods_payable')
+            summary.append(_wb_daily_payable(repo,goods,report.day))
             if goods:
                 accruals.append('К перечислению за товар: '+rubles(goods['value'])+'.')
                 accruals.append('После комиссии и эквайринга, до остальных расходов; это отдельный показатель.')
@@ -266,7 +293,7 @@ def format_daily_card(repo, shop_id: int, report: DailyReport) -> DailyCardText:
         details.append('Нет подключённых источников для этого магазина.')
         accruals.append('Нет подключённых финансовых источников.')
     summary.extend(['','ℹ️ Каждый показатель относится к дате своего события. '
-                    'Начисления после удержаний открываются отдельно.','Данные предварительные.'])
+                    'Расшифровка начислений открывается отдельно.','Данные предварительные.'])
     if any(s.marketplace=='yandex_market' for s in sources):
         summary.append('ЯМ: заказы без отмен среди оформленных в выбранный день.')
     if event_freshness:

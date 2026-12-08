@@ -215,6 +215,64 @@ def test_wb_goods_payable_alone_is_not_final_amount_or_known_period(ui):
     assert 'Период фин. отчёта не указан' in text.accruals_html
 
 
+def wb_finance(ui, wb, day, value, *, first_day=None, include_missing_report=False):
+    ds=day.isoformat()
+    raw=[{'dateFrom':first_day or ds,'dateTo':ds,'forPaySum':value,'bankPaymentSum':15}]
+    if include_missing_report:
+        raw.append({'dateFrom':ds,'dateTo':ds,'bankPaymentSum':0})
+    ui.repo.record_success(wb.id,'finance/sales-reports/list',ds,{'reports':raw},[
+        MetricPoint(wb.id,ds,'goods_payable',value,'RUB'),
+        MetricPoint(wb.id,ds,'bank_payment',15,'RUB')])
+
+
+@pytest.mark.parametrize('period_start,amount,missing,expected',[
+    (None,0,False,'0,00 ₽'),
+    (None,-12.5,False,'-12,50 ₽'),
+    ('2026-09-25',500,False,'нет полной суммы'),
+    (None,500,True,'нет полной суммы'),
+])
+def test_wb_main_card_only_displays_confirmed_day_finance(ui,period_start,amount,missing,expected):
+    wb=orders(ui)
+    wb_finance(ui,wb,DAY,amount,first_day=period_start,include_missing_report=missing)
+    text=format_daily_card(ui.repo,ui.shop.id,build_daily_report(ui.repo,ui.shop.id,DAY))
+    line=next(line for line in text.summary_html.splitlines() if 'После комиссии WB:' in line)
+    assert expected in line and '15,00 ₽' not in line
+    assert '130 шт. · 89 503 ₽' in text.summary_html
+
+
+@pytest.mark.asyncio
+async def test_real_yesterday_button_shows_wb_finance_without_opening_accruals(ui):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    day=datetime.now(ZoneInfo('Europe/Moscow')).date()-timedelta(days=1)
+    wb=orders(ui,day=day)
+    wb_finance(ui,wb,day,70926.54)
+    ui.repo.grant_shop_access(103,ui.shop.id,'manager')
+    for user in (101,103):
+        await press(ui,'📊 Вчера',user=user)
+        report=next(m for m in reversed(ui.telegram.methods)
+                    if isinstance(m,SendMessage) and m.chat_id==user)
+        assert '89 503 ₽' in report.text
+        assert ('После комиссии WB: <b>70 926,54 ₽</b>' in report.text) == (user==101)
+        assert 'Итог к оплате' not in report.text
+    group=await send_daily_card(ui.bot,ui.ctx,-100,day,user_id=101)
+    assert 'После комиссии WB:' not in group.text and 'Начисления' not in labels(group)
+
+
+@pytest.mark.asyncio
+async def test_wb_finance_remains_in_summary_when_details_open_and_role_change_redacts(ui):
+    wb=orders(ui)
+    wb_finance(ui,wb,DAY,70926.54)
+    message=await card(ui,user=102)
+    assert '70 926,54 ₽' in message.text
+    await tap(ui,message,'details',user=102)
+    assert '70 926,54 ₽' in ui.telegram.messages[(102,message.message_id)].text
+    ui.repo.grant_shop_access(102,ui.shop.id,'manager')
+    await tap(ui,message,'collapse',user=102)
+    assert '70 926,54 ₽' not in ui.telegram.messages[(102,message.message_id)].text
+    assert '70 926,54 ₽' not in stored(ui,message)['summary_html']
+
+
 @pytest.mark.asyncio
 async def test_refresh_uses_card_date_edits_values_without_new_messages_or_changing_buttons(ui):
     orders(ui); message=await card(ui)
