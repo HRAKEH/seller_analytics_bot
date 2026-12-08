@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from html import escape
 import logging
 from pathlib import Path
@@ -20,6 +20,7 @@ from app.services.exporting import export_xlsx, export_csv_zip
 from app.services.performance import run_heavy_io
 from app.access import is_tech_admin
 from app.services.spreadsheet_format import SHEETS, export_filename
+from .keyboards import daily_date_keyboard
 
 log = logging.getLogger(__name__)
 
@@ -34,13 +35,22 @@ def export_sections(finance):
             if key not in hidden and key not in {'AccrualSummary','OzonOperations','WbReports'}]
 
 
+def _period_label(start, end):
+    return display_day(end) if start == end else display_day(start)+' — '+display_day(end)
+
+
 def render_view(view, *, finance=True):
     p=view['payload'];kind=view['kind'];rows=[]
     if kind=='export':
         text='📤 <b>Скачать данные магазина</b>\n🏪 '+escape(p['shop_name'])
+        if p.get('month'):
+            return (text+'\n\nВыберите день выгрузки:',
+                    daily_date_keyboard(date.fromisoformat(p['month']),
+                        date.fromisoformat(p['max_day'])+timedelta(days=1),prefix='data_view',
+                        back_label='⬅️ К периодам',back_action='period'))
         if p.get('days'):
             start=date.fromisoformat(p['end'])-timedelta(days=p['days']-1)
-            text+='\n\nПериод: <b>'+display_day(start)+' — '+display_day(p['end'])+'</b>'
+            text+='\n\nПериод: <b>'+_period_label(start.isoformat(),p['end'])+'</b>'
             text+='\n\nВыберите формат:'
             text+='\n\n📊 <b>Excel (.xlsx)</b> — один файл с листами по разделам.'
             text+='\n🗂 <b>Архив CSV (.zip)</b> — отдельные таблицы и расшифровка полей.'
@@ -49,7 +59,8 @@ def render_view(view, *, finance=True):
                      [button('🗂 Скачать архив CSV (.zip)','file:csv')]]
         else:
             text+='\n\nВыберите период. В файл попадут сохранённые данные, доступные вашей роли.'
-            rows += [[button(f'{days} дней',f'days:{days}') for days in (7,30,90)]]
+            rows += [[button(f'{days} дней',f'days:{days}') for days in (7,30,90)],
+                     [button('🗓 Выбрать день','calendar')]]
         items=export_sections(finance)
         pages=[items[i:i+5] for i in range(0,len(items),5)]
         if p.get('expanded'):
@@ -114,7 +125,7 @@ class DataViewController:
         shop=self.context.repository.get_shop(self.context.shop_id)
         if shop is None:return await message.answer('Магазин недоступен.')
         return await self._show(message,'export',{'shop_name':shop.name,'end':end.isoformat(),
-            'days':None,'expanded':False,'page':0},transient=True)
+            'max_day':end.isoformat(),'days':None,'expanded':False,'page':0},transient=True)
 
     async def _edit(self, message, view):
         finance=self.context.repository.can_user(view['user_id'],view['shop_id'],'finance')
@@ -156,9 +167,30 @@ class DataViewController:
                 count=len(p['pages']) if view['kind']!='export' else (len(export_sections(
                     self.context.repository.can_user(callback.from_user.id,view['shop_id'],'finance')))+4)//5
                 p['page']=max(0,min(p.get('page',0)+(1 if action=='next' else -1),count-1))
-            elif action=='period' and view['kind']=='export':p.update(days=None,expanded=False,page=0)
-            elif action in {'days:7','days:30','days:90'} and view['kind']=='export':
-                p.update(days=int(action.split(':')[1]),expanded=False,page=0)
+            elif view['kind']=='export' and (
+                    action in {'period','calendar','days:7','days:30','days:90'}
+                    or action.startswith(('month:','day:'))):
+                max_day=date.fromisoformat(p.setdefault('max_day',p['end']))
+                p.update(expanded=False,page=0)
+                if action=='calendar':
+                    p.update(days=None,month=max_day.replace(day=1).isoformat())
+                elif action.startswith(('month:','day:')):
+                    is_month=action.startswith('month:')
+                    picked=action.split(':',1)[1]
+                    try:
+                        if not p.get('month') or len(picked)!=(6 if is_month else 8) or not picked.isascii() or not picked.isdigit():
+                            raise ValueError
+                        selected=datetime.strptime(picked,'%Y%m' if is_month else '%Y%m%d').date()
+                        if not date(2000,1,1)<=selected<=max_day or (
+                                not is_month and selected.replace(day=1).isoformat()!=p['month']):
+                            raise ValueError
+                    except ValueError:
+                        return await callback.answer('Выберите доступную дату в календаре.',show_alert=True)
+                    if is_month:p['month']=selected.isoformat()
+                    else:p.update(days=1,end=selected.isoformat(),month=None)
+                else:
+                    p.update(days=None if action=='period' else int(action.split(':')[1]),
+                             end=max_day.isoformat(),month=None)
             else:return await callback.answer('Эта кнопка устарела. Откройте раздел заново.',show_alert=True)
             await callback.answer()
             try:await self._edit(message,view)
@@ -197,7 +229,7 @@ class DataViewController:
             if not self._allowed(view,user) or finance and not repo.can_user(user,shop_id,'finance') or (
                     technical and not is_tech_admin(self.context.settings,user)):
                 raise PermissionError('Доступ изменился. Откройте раздел заново.')
-            caption+='\n🏪 '+escape(p['shop_name'])+'\n'+('Даты сохранения: ' if view['kind']=='wb' else 'Период: ')+display_day(start)+' — '+display_day(p['end'])
+            caption+='\n🏪 '+escape(p['shop_name'])+'\n'+('Даты сохранения: ' if view['kind']=='wb' else 'Период: ')+_period_label(start,p['end'])
             if view['kind']=='wb':caption+='\nПериоды самих отчётов WB указаны в файле.'
             elif view['kind']=='ozon':caption+='\nРасходы — положительно; корректировки — с исходным знаком.'
             await message.answer_document(types.FSInputFile(path),caption=caption,parse_mode='HTML')

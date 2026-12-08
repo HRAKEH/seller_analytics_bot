@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from .metrics import METRICS
+
 SHEETS = {
     'Summary': ('О файле', 'Магазин, период и время выгрузки.'),
     'Daily': ('Показатели по дням', 'Сохранённые ежедневные показатели подключённых площадок.'),
@@ -32,7 +34,7 @@ SHEETS = {
 
 TITLES = {
     'key':'Показатель', 'value':'Значение', 'marketplace':'Площадка',
-    'metric_key':'Код показателя', 'data_date':'Дата', 'date':'Дата сохранения',
+    'metric_key':'Показатель', 'daily_filter':'Выбор дня в Excel', 'data_date':'Дата', 'date':'Дата сохранения',
     'name':'Название', 'product_name':'Название товара', 'marketplace_sku':'Артикул площадки',
     'sku':'Артикулы', 'internal_sku':'Общее имя товара', 'offer_id':'Артикул продавца',
     'product_id':'Номер товара в боте', 'listing_id':'Номер карточки в боте', 'connection_id':'Номер подключения',
@@ -114,6 +116,32 @@ def title(key):
     return TITLES.get(key, 'Служебное поле: ' + str(key))
 
 
+METRIC_LABELS = {
+    'ad_attributed_sales':'Продажи, отнесённые к рекламе',
+    'finance_ad_spend':'Расходы на рекламу по начислениям',
+    'marketplace_net':'Начисления после удержаний',
+    'goods_payable':'К перечислению за товар после комиссии',
+    'bank_payment':'Итог к оплате по фин. отчёту',
+    'ad_sales':'Сумма продаж из рекламной статистики',
+    'ad_orders':'Заказы из рекламной статистики',
+    'ad_clicks':'Клики по рекламе',
+    'ad_impressions':'Показы рекламы',
+    'buyer_price_units':'Товары с известной ценой покупателя',
+    'buyer_price_revenue':'Сумма по цене покупателя',
+    'delivered_units':'Доставленные товары',
+    'returned_units':'Возвращённые товары',
+    'sales_units':'Количество продаж',
+    'sales_revenue':'Сумма продаж',
+    'return_revenue':'Сумма возвратов',
+}
+
+
+def metric_label(key):
+    if key in METRIC_LABELS:return METRIC_LABELS[key]
+    if key in METRICS:return METRICS[key].label
+    return TITLES.get(key, 'Неизвестный показатель: ' + str(key))
+
+
 def headers(rows):
     return list(dict.fromkeys(key for row in rows for key in row))
 
@@ -147,6 +175,7 @@ def write_sheet(workbook, name, rows, *, timezone='Europe/Moscow', keys=None):
     ws.append([title(key) for key in keys])
     for row in rows:
         ws.append([title(row[key]) if name == 'Summary' and key == 'key' else
+                   safe_value(metric_label(row[key])) if key == 'metric_key' and row.get(key) else
                    excel_value(row['key'] if name == 'Summary' and key == 'value' else key,
                                row.get(key), timezone) for key in keys])
     ws.freeze_panes = 'A2'
@@ -167,7 +196,8 @@ def write_sheet(workbook, name, rows, *, timezone='Europe/Moscow', keys=None):
             elif isinstance(cell.value, datetime):cell.number_format = 'dd.mm.yyyy hh:mm'
             elif isinstance(cell.value, date):cell.number_format = 'dd.mm.yyyy'
             elif (semantic_key in MONEY_FIELDS or key == 'value' and (
-                    source.get('unit') == 'RUB' or source.get('metric_key') in MONEY_FIELDS)) and isinstance(cell.value, (int,float)):
+                    source.get('unit') == 'RUB' or source.get('metric_key') in MONEY_FIELDS or
+                    (source.get('metric_key') in METRICS and METRICS[source['metric_key']].unit == 'RUB'))) and isinstance(cell.value, (int,float)):
                 cell.number_format = '#,##0.00 "₽"'
             elif isinstance(cell.value, (int,float)) and not isinstance(cell.value,bool):
                 cell.number_format = '#,##0.00' if key.endswith('_pct') or isinstance(cell.value,float) else '0'

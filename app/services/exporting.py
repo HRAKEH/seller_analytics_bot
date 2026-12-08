@@ -207,6 +207,8 @@ def export_xlsx(repo: Repository, shop_id: int, end: date, days: int, path: Path
     wb=Workbook(); wb.remove(wb.active)
     pref=repo.get_shop_preferences(shop_id)
     timezone=pref.timezone if pref else 'Europe/Moscow'
+    tables['Summary'].append({'key':'daily_filter','value':
+        'Лист «Показатели по дням» → стрелка в столбце «Дата» → укажите нужный день.'})
     for name,rows in tables.items():
         write_sheet(wb,name,rows,timezone=timezone)
     add_descriptions(wb,tables)

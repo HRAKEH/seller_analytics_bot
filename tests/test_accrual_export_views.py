@@ -348,3 +348,59 @@ def test_wb_payable_by_sku_uses_real_finance_columns_only_for_finance_roles(ui, 
                 csv_rows=list(csv.DictReader(io.StringIO(archive.read('wbskupayable.csv').decode('utf-8-sig'))))
                 assert [float(row['goods_payable']) for row in csv_rows] == pytest.approx([60.10, 0])
         wb.close()
+
+
+@pytest.mark.asyncio
+async def test_export_specific_day_real_picker_and_xlsx(ui):
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    latest=datetime.now(ZoneInfo('Europe/Moscow')).date()-timedelta(days=1)
+    target=latest.replace(day=1)-timedelta(days=1)
+    conn=ui.repo.ensure_connection(ui.shop.id,'ozon','Ozon')
+    for day,amount in ((target,49.5),(target-timedelta(days=1),91)):
+        ui.repo.record_success(conn.id,'analytics/test',day.isoformat(),{'day':day.isoformat()},[
+            MetricPoint(conn.id,day.isoformat(),'ad_attributed_sales',amount,'RUB'),
+            MetricPoint(conn.id,day.isoformat(),'ordered_units',2,'units')])
+    files=capture_downloads(ui)
+    await press(ui,COMMAND_BUTTONS['export'])
+    picker=active(ui)
+    await callback(ui,picker,inline_data(ui,picker,'🗓 Выбрать день'))
+    await callback(ui,picker,'data_view:day:20991231')
+    assert 'доступную дату' in ui.telegram.methods[-1].text
+    await callback(ui,picker,inline_data(ui,picker,'◀️'))
+    ui.dp=ui.new_dispatcher()
+    await callback(ui,picker,inline_data(ui,picker,str(target.day)))
+    text=ui.telegram.messages[(101,picker)].text
+    assert target.strftime('%d.%m.%Y') in text and 'Выберите формат' in text
+    await callback(ui,picker,'data_view:file:xlsx')
+    file_name,payload,*_=files[-1]
+    assert target.strftime('%d-%m-%Y') in str(file_name)
+    book=load_workbook(io.BytesIO(payload))
+    data=book['Показатели по дням']
+    rows=list(data.values)
+    assert rows[0][2]=='Показатель'
+    assert {row[0].date() for row in rows[1:]}=={target}
+    assert ('Продажи, отнесённые к рекламе',49.5) in {(r[2],r[3]) for r in rows[1:]}
+    assert data.auto_filter.ref=='A1:H3' and data['D2'].number_format.endswith('"₽"')
+    assert any('Выбор дня в Excel'==row[0] for row in book['О файле'].values)
+    await callback(ui,picker,'data_view:file:csv')
+    with zipfile.ZipFile(io.BytesIO(files[-1][1])) as zipped:
+        csv_rows=list(csv.DictReader(io.StringIO(zipped.read('daily.csv').decode('utf-8-sig'))))
+    assert {r['data_date'] for r in csv_rows}=={target.isoformat()}
+    assert 'ad_attributed_sales' in {r['metric_key'] for r in csv_rows}
+    await callback(ui,picker,inline_data(ui,picker,'⬅️ Другой период'))
+    await callback(ui,picker,inline_data(ui,picker,'7 дней'))
+    assert latest.strftime('%d.%m.%Y') in ui.telegram.messages[(101,picker)].text
+
+
+def test_finance_sheet_metric_code_is_translated_with_safe_fallback():
+    sheet=write_sheet(Workbook(),'Finance',[
+        {'metric_key':'finance_ad_spend','value':12.5},
+        {'metric_key':'ym_noncancelled_revenue','value':48},
+        {'metric_key':'=UNKNOWN()','value':8}])
+    assert sheet['A1'].value=='Показатель'
+    assert sheet['A2'].value=='Расходы на рекламу по начислениям'
+    assert 'без отмен' in sheet['A3'].value
+    assert sheet['A4'].value=='Неизвестный показатель: =UNKNOWN()'
+    assert sheet['A4'].data_type!='f'
+    assert sheet['B3'].number_format.endswith('"₽"')

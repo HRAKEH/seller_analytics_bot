@@ -35,25 +35,26 @@ def daily_card_keyboard(section: str = 'summary', *, can_refresh: bool = True, c
     return builder.as_markup()
 
 
-def daily_date_keyboard(month: date, today: date):
-    """Calendar stays attached to the persisted daily card and its shop."""
+def daily_date_keyboard(month: date, today: date, *, prefix: str = 'daily_card',
+                        back_label: str = '⬅️ К отчёту', back_action: str = 'collapse'):
+    """Calendar callback namespace and back action are supplied by the owning view."""
     kb=InlineKeyboardBuilder()
     previous=(month.replace(day=1)-date.resolution).replace(day=1)
     following=(month.replace(day=28)+4*date.resolution).replace(day=1)
     names=('Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь')
-    kb.button(text='◀️',callback_data=f'daily_card:month:{previous:%Y%m}' if previous.year>=2000 else 'daily_card:noop')
-    kb.button(text=f'{names[month.month-1]} {month.year}',callback_data='daily_card:noop')
-    kb.button(text='▶️',callback_data=f'daily_card:month:{following:%Y%m}' if following<today else 'daily_card:noop')
+    kb.button(text='◀️',callback_data=f'{prefix}:month:{previous:%Y%m}' if previous.year>=2000 else f'{prefix}:noop')
+    kb.button(text=f'{names[month.month-1]} {month.year}',callback_data=f'{prefix}:noop')
+    kb.button(text='▶️',callback_data=f'{prefix}:month:{following:%Y%m}' if following<today else f'{prefix}:noop')
     for day in ('Пн','Вт','Ср','Чт','Пт','Сб','Вс'):
-        kb.button(text=day,callback_data='daily_card:noop')
+        kb.button(text=day,callback_data=f'{prefix}:noop')
     weeks=calendar.monthcalendar(month.year,month.month)
     for week in weeks:
         for number in week:
             selected=month.replace(day=number) if number else None
             kb.button(text=str(number) if number else '·',callback_data=(
-                f'daily_card:day:{selected:%Y%m%d}' if selected and selected<today else 'daily_card:noop'))
-    kb.button(text='⬅️ К отчёту',callback_data='daily_card:collapse')
-    kb.button(text=HOME,callback_data='daily_card:home')
+                f'{prefix}:day:{selected:%Y%m%d}' if selected and selected<today else f'{prefix}:noop'))
+    kb.button(text=back_label,callback_data=f'{prefix}:{back_action}')
+    kb.button(text=HOME,callback_data=f'{prefix}:home')
     kb.adjust(3,7,*([7]*len(weeks)),2)
     return kb.as_markup()
 
