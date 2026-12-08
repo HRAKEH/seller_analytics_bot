@@ -308,3 +308,43 @@ def test_schema20_upgrade_preserves_records_and_binds_card_identity(tmp_path):
     repo.save_data_view(123, 101, 9, shop_id=shop.id, user_id=102, kind='export', payload={'page': 9})
     saved = repo.data_view(123, 101, 9)
     assert saved['user_id'] == 101 and saved['kind'] == 'ozon' and saved['payload'] == {'page': 0}
+
+
+def test_wb_payable_by_sku_uses_real_finance_columns_only_for_finance_roles(ui, tmp_path):
+    from app.bot.data_views import export_sections
+    from app.services.collection import CollectionService
+    from app.services.exporting import export_xlsx, export_csv_zip
+    from app.services.finance import normalize_wb_product_finance
+
+    conn, _ = seed_wb(ui)
+    endpoint = 'finance/sales-reports/detailed'
+    payload = [
+        {'nmId': 123, 'saleDt': DAY, 'docTypeName': 'Продажа', 'forPay': 80.15, 'commission': 20.10},
+        {'nmId': 123, 'saleDt': DAY, 'docTypeName': 'Возврат', 'forPay': 20.05, 'commission': 3},
+        {'nmId': 234, 'saleDt': DAY, 'docTypeName': 'Продажа', 'retailAmount': 100},
+        {'nmId': 345, 'saleDt': DAY, 'docTypeName': 'Продажа', 'forPay': 0},
+        {'nmId': 456, 'saleDt': '2026-09-27', 'docTypeName': 'Продажа', 'forPay': 500},
+    ]
+    run = ui.repo.record_success(conn.id, endpoint, DAY, payload, [])
+    CollectionService(ui.repo)._save_product_finance_observations(
+        shop_id=ui.shop.id, connection_id=conn.id, marketplace='wildberries', source_run_id=run,
+        observations=[r for r in normalize_wb_product_finance(payload) if r.data_date == DAY],
+    )
+    for allowed in (True, False):
+        xlsx, csv_zip = tmp_path / 'store.xlsx', tmp_path / 'store.zip'
+        args = (ui.repo, ui.shop.id, date.fromisoformat(DAY), 1)
+        export_xlsx(*args, xlsx, include_finance=allowed)
+        export_csv_zip(*args, csv_zip, include_finance=allowed)
+        assert ('WbSkuPayable' in {key for key, *_ in export_sections(allowed)}) == allowed
+        wb = load_workbook(xlsx, data_only=True)
+        assert ('WB после комиссии' in wb.sheetnames) == allowed
+        with zipfile.ZipFile(csv_zip) as archive:
+            assert ('wbskupayable.csv' in archive.namelist()) == allowed
+            if allowed:
+                rows=list(wb['WB после комиссии'].values)
+                assert rows[0] == ('Артикул площадки', 'К перечислению за товар, ₽')
+                assert [r[0] for r in rows[1:]] == ['123', '345']
+                assert [r[1] for r in rows[1:]] == pytest.approx([60.10, 0])
+                csv_rows=list(csv.DictReader(io.StringIO(archive.read('wbskupayable.csv').decode('utf-8-sig'))))
+                assert [float(row['goods_payable']) for row in csv_rows] == pytest.approx([60.10, 0])
+        wb.close()

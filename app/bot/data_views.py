@@ -29,7 +29,7 @@ def button(text, action):
 
 
 def export_sections(finance):
-    hidden=set() if finance else {'Finance','Costs','Management','Reconciliation'}
+    hidden=set() if finance else {'Finance','Costs','Management','Reconciliation','WbSkuPayable'}
     return [(key, label, detail) for key,(label,detail) in SHEETS.items()
             if key not in hidden and key not in {'AccrualSummary','OzonOperations','WbReports'}]
 

@@ -171,6 +171,13 @@ def collect_export_tables(repo: Repository, shop_id: int, end: date, days: int, 
     tables={'Summary':summary,'Daily':_daily_rows(repo,shop_id,start_s,end_s),'Products':products,
             'Inventory':inventory,'Inbound':inbound_rows,'Promotions':promotion_rows,'Supply':supply_rows,'ForecastQuality':quality_rows,'Calibration':calibration_rows,'Actions':action_rows,'ActionHistory':action_history_rows,
             'Finance':finance_rows,'Advertising':ad_rows,'Management':management_rows,'Reconciliation':rec_rows,'Costs':_cost_rows(repo,shop_id) if include_finance else []}
+    if include_finance:
+        sku_finance=repo.sku_financial_totals(shop_id,start_s,end_s)
+        tables['WbSkuPayable']=[
+            {'marketplace_sku':sku,'goods_payable':values['goods_payable']}
+            for (market,sku),values in sorted(sku_finance.items())
+            if market=='wildberries' and 'goods_payable' in values
+        ]
     if not include_technical:
         tables['Summary']=[row for row in summary if row['key'] not in {'credential_profile','schema_version'}]
     tables['Actions']=[row for row in action_rows if item_visible(row,finance=include_finance,technical=include_technical)]
